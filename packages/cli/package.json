@@ -1,6 +1,6 @@
 {
   "name": "moodmd",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Universal MCP and skill installer for MoodMD Desktop",
   "type": "module",
   "bin": {
