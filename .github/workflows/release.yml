@@ -20,16 +20,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck & build
+      - name: Build & typecheck
         run: |
-          pnpm -r typecheck
           pnpm -r build
+          pnpm -r typecheck
 
       - name: Build and publish Windows installer
         env:
@@ -52,12 +52,12 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: 24
           cache: pnpm
 
       - name: Install & build CLI
         run: |
+          npm install -g npm@latest
           pnpm install --frozen-lockfile
           pnpm --filter moodmd build
 
