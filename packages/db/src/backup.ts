@@ -8,6 +8,16 @@ export async function backupDatabase(db: DbInstance, destPath: string): Promise<
   await db.backup(destPath);
 }
 
+// Restores via SQLite's online backup API so WAL readers (like MCP) do not block with EBUSY on Windows.
+export async function restoreDatabaseFile(stagedDbPath: string, targetDbPath: string): Promise<void> {
+  const src = new Database(stagedDbPath, { readonly: true });
+  try {
+    await src.backup(targetDbPath);
+  } finally {
+    src.close();
+  }
+}
+
 export function validateSqliteFile(filePath: string): { boardsRestored: number } {
   const fd = fs.openSync(filePath, 'r');
   try {

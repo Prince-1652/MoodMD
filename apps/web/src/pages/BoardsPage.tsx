@@ -332,7 +332,7 @@ export function BoardsPage({
   const backupMenuRef = useRef<HTMLDivElement | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [appVersion, setAppVersion] = useState<string>('1.0.4');
+  const [appVersion, setAppVersion] = useState<string>('1.0.5');
   const [skillDrift, setSkillDrift] = useState(false);
   const [driftDismissed, setDriftDismissed] = useState(false);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({ state: 'idle' });

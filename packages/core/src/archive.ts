@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Writable } from 'node:stream';
 import archiver from 'archiver';
 import extractZip from 'extract-zip';
-import { backupDatabase, validateSqliteFile, type DbInstance } from '@moodmd/db';
+import { backupDatabase, restoreDatabaseFile, validateSqliteFile, type DbInstance } from '@moodmd/db';
 import { resolveAssetsDir, resolveDataDir, resolveFontsDir } from './paths.js';
 
 export async function createBackupZip(
@@ -116,21 +116,12 @@ export async function restoreBackupZip(
 
     fs.mkdirSync(dataDir, { recursive: true });
 
-    // Remove existing db and WAL/SHM sidecars; fails clearly if db is locked by a running process.
-    for (const suffix of ['', '-wal', '-shm']) {
-      const target = path.join(dataDir, `app.db${suffix}`);
-      if (fs.existsSync(target)) {
-        try {
-          fs.unlinkSync(target);
-        } catch (err) {
-          throw new Error(
-            `Cannot replace ${target} (is MoodMD API or MCP still running?): ${(err as Error).message}`,
-          );
-        }
-      }
+    const targetDb = path.join(dataDir, 'app.db');
+    try {
+      await restoreDatabaseFile(stagedDb, targetDb);
+    } catch (err) {
+      throw new Error(`Cannot restore ${targetDb}: ${(err as Error).message}`);
     }
-
-    fs.copyFileSync(stagedDb, path.join(dataDir, 'app.db'));
 
     for (const folder of ['assets', 'fonts'] as const) {
       const targetDir = path.join(dataDir, folder);
