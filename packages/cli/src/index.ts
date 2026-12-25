@@ -16,7 +16,7 @@ import {
   type RuntimeManifest,
 } from './config.js';
 
-const CLI_VERSION = '1.0.1';
+const CLI_VERSION = '1.0.2';
 const RELEASES_URL = 'https://github.com/Prince-1652/MoodMD/releases/latest';
 
 const BANNER = `
