@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "moodmd": {
+      "command": "C:\\Users\\ASUS\\AppData\\Local\\nvm\\v24.22.2\\node.exe",
+      "args": [
+        "F:\\Projects\\MoodMD\\apps\\mcp\\dist\\index.js"
+      ],
+      "env": {
+        "DESIGNMD_DATA_DIR": "F:\\Projects\\MoodMD\\data",
+        "DESIGNMD_ALLOWED_PROJECTS_DIR": "F:\\Projects\\MoodMD\\data\\exports"
+      }
+    }
+  }
+}

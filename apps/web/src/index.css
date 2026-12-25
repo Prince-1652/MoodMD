@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  button:not(:disabled),
+  a[download] {
+    cursor: pointer;
+    transition-property: color, background-color, border-color, opacity, box-shadow, filter;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled):active,
+  a[download]:active {
+    filter: brightness(0.9);
+    opacity: 0.9;
+  }
+}
+
+.mood-dot-grid {
+  background-color: #f6f5f1;
+  background-image: radial-gradient(#d4d2c9 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Stitch Bento Dynamic Token Driven Styles */
+.bento-root {
+  background-color: var(--bento-frame-bg);
+  color: var(--bento-text-primary);
+  border-radius: 16px;
+  font-family: var(--bento-font-body);
+}
+
+.bento-tile {
+  background-color: var(--bento-tile-bg);
+  border-radius: 14px;
+  border: var(--bento-border-tile-width) solid var(--bento-tile-border);
+  box-shadow: var(--bento-shadow-tile);
+}
+
+.bento-btn {
+  border-radius: var(--bento-radius-button);
+  box-shadow: var(--bento-shadow-button);
+  font-family: var(--bento-font-label);
+  font-weight: var(--bento-weight-label);
+  letter-spacing: var(--bento-ls-label);
+  text-transform: var(--bento-transform-label);
+  transition: opacity 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+
+.bento-btn:hover {
+  opacity: var(--bento-hover-opacity);
+}
+
+.bento-btn:active {
+  transform: var(--bento-pressed-transform);
+}
+
+.bento-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--bento-focus-ring);
+}
+
+.bento-input-wrap {
+  background-color: var(--bento-input-bg);
+  border: var(--bento-border-input-width) solid var(--bento-input-border);
+  border-radius: var(--bento-radius-input);
+  transition: box-shadow 120ms ease;
+}
+
+.bento-input-wrap:focus-within {
+  box-shadow: var(--bento-focus-ring);
+}
+
+.bento-fab {
+  border-radius: var(--bento-radius-fab);
+  box-shadow: var(--bento-shadow-fab);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.bento-fab:hover {
+  opacity: var(--bento-hover-opacity);
+}
+
+.bento-fab:active {
+  transform: var(--bento-pressed-transform);
+}
+
+.bento-fab:focus-visible {
+  outline: none;
+  box-shadow: var(--bento-focus-ring);
+}
+
+.bento-nav {
+  background-color: var(--bento-nav-bg);
+  border-radius: var(--bento-radius-nav);
+  box-shadow: var(--bento-shadow-nav);
+  border: var(--bento-border-tile-width) solid var(--bento-tile-border);
+}
+
+.bento-icon-btn {
+  border-radius: var(--bento-radius-icon-btn);
+  box-shadow: var(--bento-shadow-button);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.bento-icon-btn:hover {
+  opacity: var(--bento-hover-opacity);
+}
+
+.bento-icon-btn:active {
+  transform: var(--bento-pressed-transform);
+}
+
+.bento-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--bento-focus-ring);
+}
+
+.note-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 113, 108, 0.45) transparent;
+}
+
+.note-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.note-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.note-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(120, 113, 108, 0.45);
+  border-radius: 9999px;
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@moodmd/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "typecheck": "node -c main.cjs"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^35.1.2",
+    "electron-builder": "^26.18.0"
+  }
+}
