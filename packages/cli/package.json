@@ -4,7 +4,7 @@
   "description": "Universal MCP and skill installer for MoodMD Desktop",
   "type": "module",
   "bin": {
-    "moodmd": "./dist/index.js"
+    "moodmd": "dist/index.js"
   },
   "files": [
     "dist",
@@ -15,7 +15,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Prince-1652/MoodMD.git"
+    "url": "git+https://github.com/Prince-1652/MoodMD.git"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
