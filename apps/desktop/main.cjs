@@ -1,28 +1,34 @@
 const { app, BrowserWindow, dialog, session } = require('electron');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { SKILL_VERSION, setupUpdater } = require('./updater.cjs');
 
 const IS_PACKAGED = app.isPackaged;
 const REPO_ROOT = IS_PACKAGED ? app.getAppPath() : path.resolve(__dirname, '..', '..');
 const INSTALL_DIR = IS_PACKAGED ? path.dirname(process.execPath) : REPO_ROOT;
-const API_PORT = Number(process.env.DESIGNMD_API_PORT || 4100);
-const API_URL = `http://127.0.0.1:${API_PORT}`;
-const HEALTH_URL = `${API_URL}/api/health`;
-const NODE_BIN = IS_PACKAGED
-  ? path.join(REPO_ROOT, 'bin', 'node.exe')
-  : process.env.MOODMD_NODE_PATH || 'C:\\Users\\ASUS\\AppData\\Local\\nvm\\v24.22.2\\node.exe';
+const RUNTIME_DIR = path.join(os.homedir(), '.moodmd');
+const RUNTIME_MANIFEST_PATH = path.join(RUNTIME_DIR, 'runtime.json');
+const DATA_DIR = process.env.DESIGNMD_DATA_DIR
+  ? path.resolve(process.env.DESIGNMD_DATA_DIR)
+  : IS_PACKAGED
+    ? path.join(RUNTIME_DIR, 'data')
+    : path.join(REPO_ROOT, 'data');
+
 const SERVER_ENTRY = path.join(REPO_ROOT, 'apps', 'api', 'dist', 'server.js');
-const MCP_ENTRY = path.join(REPO_ROOT, 'apps', 'mcp', 'dist', 'index.js');
-const DATA_DIR =
-  process.env.DESIGNMD_DATA_DIR ||
-  (IS_PACKAGED ? path.join(app.getPath('userData'), 'data') : path.join(REPO_ROOT, 'data'));
+const PACKAGED_MCP_SHIM = IS_PACKAGED ? path.join(process.resourcesPath, 'mcp', 'index.js') : '';
+const MCP_ENTRY =
+  IS_PACKAGED && fs.existsSync(PACKAGED_MCP_SHIM)
+    ? PACKAGED_MCP_SHIM
+    : path.join(REPO_ROOT, 'apps', 'mcp', 'dist', 'index.js');
+
+const SESSION_TOKEN = crypto.randomBytes(24).toString('hex');
 
 let mainWindow = null;
 let serverProc = null;
-let spawnedByElectron = false;
+let apiUrl = null;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -37,66 +43,114 @@ app.on('second-instance', () => {
   }
 });
 
-function checkHealth() {
-  return new Promise((resolve) => {
-    const req = http.get(HEALTH_URL, { timeout: 800 }, (res) => {
-      res.resume();
-      resolve(res.statusCode === 200);
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(false);
-    });
-  });
+function writeRuntimeManifest() {
+  fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+  const manifest = {
+    appVersion: app.getVersion(),
+    skillVersion: SKILL_VERSION,
+    executablePath: process.execPath,
+    mcpEntryPath: MCP_ENTRY,
+    dataDir: DATA_DIR,
+    updatedAt: new Date().toISOString(),
+  };
+  const tmpPath = `${RUNTIME_MANIFEST_PATH}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2), 'utf8');
+  fs.renameSync(tmpPath, RUNTIME_MANIFEST_PATH);
 }
 
-async function ensureServerRunning() {
-  if (await checkHealth()) {
-    return;
-  }
+function migrateLegacyDataIfNeeded() {
+  if (!IS_PACKAGED) return;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const targetDb = path.join(DATA_DIR, 'app.db');
+  if (fs.existsSync(targetDb)) return;
 
-  if (!fs.existsSync(SERVER_ENTRY)) {
-    throw new Error(`API build missing at ${SERVER_ENTRY}. Run "pnpm build" first.`);
+  const candidates = [
+    path.join(app.getPath('userData'), 'data'),
+    path.join(INSTALL_DIR, 'data'),
+    'F:\\Projects\\MoodMD\\data',
+  ];
+  for (const srcDir of candidates) {
+    if (path.resolve(srcDir).toLowerCase() === path.resolve(DATA_DIR).toLowerCase()) continue;
+    if (fs.existsSync(path.join(srcDir, 'app.db'))) {
+      try {
+        fs.cpSync(srcDir, DATA_DIR, { recursive: true, force: false });
+        break;
+      } catch {
+        // try next candidate
+      }
+    }
   }
+}
 
-  let stderrTail = '';
-  serverProc = spawn(NODE_BIN, [SERVER_ENTRY], {
-    cwd: REPO_ROOT,
-    env: {
+function startApiServer() {
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(SERVER_ENTRY)) {
+      reject(new Error(`API build missing at ${SERVER_ENTRY}. Run "pnpm build" first.`));
+      return;
+    }
+
+    const childEnv = {
       ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
       DESIGNMD_DATA_DIR: DATA_DIR,
-      DESIGNMD_API_PORT: String(API_PORT),
-    },
-    windowsHide: true,
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  spawnedByElectron = true;
+      DESIGNMD_API_PORT: '0',
+      MOODMD_SESSION_TOKEN: SESSION_TOKEN,
+    };
 
-  serverProc.stderr.on('data', (chunk) => {
-    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
-  });
+    let stdoutBuf = '';
+    let stderrTail = '';
+    let settled = false;
 
-  serverProc.on('exit', (code) => {
-    serverProc = null;
-    if (code && code !== 0 && !app.isQuitting) {
-      dialog.showErrorBox('MoodMD Server Error', `API server exited (${code}).\n${stderrTail}`);
-    }
-  });
+    serverProc = spawn(process.execPath, [SERVER_ENTRY], {
+      cwd: REPO_ROOT,
+      env: childEnv,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    if (await checkHealth()) return;
-    if (!serverProc) {
-      throw new Error(`API server exited prematurely.\n${stderrTail}`);
-    }
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error('Timed out waiting for MoodMD API server on 127.0.0.1:' + API_PORT);
+    const timeout = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Timed out waiting for MoodMD API server.\n${stderrTail}`));
+      }
+    }, 15000);
+
+    serverProc.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      const match = stdoutBuf.match(/MOODMD_READY:(\{[^\r\n]+\})/);
+      if (match && !settled) {
+        try {
+          const { port } = JSON.parse(match[1]);
+          settled = true;
+          clearTimeout(timeout);
+          resolve(`http://127.0.0.1:${port}`);
+        } catch (err) {
+          settled = true;
+          clearTimeout(timeout);
+          reject(err);
+        }
+      }
+    });
+
+    serverProc.stderr.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+
+    serverProc.on('exit', (code) => {
+      serverProc = null;
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(new Error(`API server exited prematurely (${code}).\n${stderrTail}`));
+      } else if (code && code !== 0 && !app.isQuitting) {
+        dialog.showErrorBox('MoodMD Server Error', `API server exited (${code}).\n${stderrTail}`);
+      }
+    });
+  });
 }
 
 function stopOwnedServer() {
-  if (spawnedByElectron && serverProc && !serverProc.killed) {
+  if (serverProc && !serverProc.killed) {
     try {
       serverProc.kill();
     } catch {
@@ -106,7 +160,7 @@ function stopOwnedServer() {
   }
 }
 
-function createMainWindow() {
+function createMainWindow(url, updater) {
   const iconPath = path.join(__dirname, 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -117,74 +171,28 @@ function createMainWindow() {
     title: 'MoodMD',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
 
-  mainWindow.loadURL(API_URL);
+  mainWindow.loadURL(url);
+  mainWindow.webContents.once('did-finish-load', () => {
+    updater.scheduleLaunchUpdateCheck();
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 }
 
-function bootstrapPackagedEnvironment() {
-  if (!IS_PACKAGED) return;
-
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const targetDb = path.join(DATA_DIR, 'app.db');
-  const candidateDirs = [
-    path.join(INSTALL_DIR, 'data'),
-    'F:\\Projects\\MoodMD\\data',
-  ];
-  if (!fs.existsSync(targetDb)) {
-    for (const srcDir of candidateDirs) {
-      if (path.resolve(srcDir).toLowerCase() === path.resolve(DATA_DIR).toLowerCase()) continue;
-      if (fs.existsSync(path.join(srcDir, 'app.db'))) {
-        try {
-          fs.cpSync(srcDir, DATA_DIR, { recursive: true, force: false });
-          break;
-        } catch {
-          // try next candidate
-        }
-      }
-    }
-  }
-
-  const mcpConfigPaths = [
-    path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json'),
-    path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json'),
-    path.join(os.homedir(), '.gemini', 'antigravity-ide', 'mcp_config.json'),
-    path.join(os.homedir(), '.gemini', 'jetski', 'mcp_config.json'),
-  ];
-  if (fs.existsSync(MCP_ENTRY)) {
-    for (const mcpConfigPath of mcpConfigPaths) {
-      if (!fs.existsSync(mcpConfigPath)) continue;
-      try {
-        const cfg = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
-        if (!cfg.mcpServers || typeof cfg.mcpServers !== 'object') cfg.mcpServers = {};
-        const prevEnv = cfg.mcpServers.moodmd?.env || {};
-        cfg.mcpServers.moodmd = {
-          command: NODE_BIN,
-          args: [MCP_ENTRY],
-          env: {
-            DESIGNMD_DATA_DIR: DATA_DIR,
-            DESIGNMD_ALLOWED_PROJECTS_DIR:
-              prevEnv.DESIGNMD_ALLOWED_PROJECTS_DIR || path.join(DATA_DIR, 'exports'),
-          },
-          disabledTools: [],
-        };
-        fs.writeFileSync(mcpConfigPath, JSON.stringify(cfg, null, 2), 'utf8');
-      } catch {
-        // ignore mcp config write errors
-      }
-    }
-  }
-}
-
 app.whenReady().then(async () => {
-  bootstrapPackagedEnvironment();
+  migrateLegacyDataIfNeeded();
+  writeRuntimeManifest();
+
+  const updater = setupUpdater(() => mainWindow);
+
   session.defaultSession.on('will-download', (_event, item) => {
     const filename = item.getFilename() || 'DESIGN.md';
     const ext = path.extname(filename).replace('.', '') || 'md';
@@ -201,8 +209,8 @@ app.whenReady().then(async () => {
   });
 
   try {
-    await ensureServerRunning();
-    createMainWindow();
+    apiUrl = await startApiServer();
+    createMainWindow(apiUrl, updater);
   } catch (err) {
     dialog.showErrorBox('MoodMD Startup Error', err.message || String(err));
     stopOwnedServer();

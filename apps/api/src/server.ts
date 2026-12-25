@@ -5,7 +5,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import { closeDb, openDb, runMigrations } from '@moodmd/db';
+import { closeDb, getDb, runMigrations, type DbInstance } from '@moodmd/db';
 import { ensureDataDirs, resolveAllowedProjectsDir, sweepOrphanedFiles } from '@moodmd/core';
 import { logger } from '@moodmd/shared';
 import { registerEventRoutes } from './events.js';
@@ -16,12 +16,23 @@ import { registerFontRoutes } from './routes/fonts.js';
 import { registerVersionRoutes } from './routes/versions.js';
 import { registerBackupRoutes } from './routes/backup.js';
 
-const PORT = Number(process.env.DESIGNMD_API_PORT || 4100);
+const rawPort = process.env.DESIGNMD_API_PORT;
+const PORT = rawPort !== undefined && rawPort !== '' ? Number(rawPort) : 4100;
 const HOST = '127.0.0.1';
+const SESSION_TOKEN = process.env.MOODMD_SESSION_TOKEN?.trim() || '';
+
+// Proxy forwards every call to the current active SQLite handle so POST /api/restore can swap app.db cleanly.
+const dbProxy = new Proxy({} as DbInstance, {
+  get(_target, prop) {
+    const active = getDb();
+    const val = Reflect.get(active, prop);
+    return typeof val === 'function' ? val.bind(active) : val;
+  },
+});
 
 async function main() {
   ensureDataDirs();
-  const db = openDb();
+  const db = getDb();
   runMigrations(db);
   const swept = sweepOrphanedFiles(db);
   if (swept.removedFiles > 0 || swept.removedDirs > 0) {
@@ -47,7 +58,7 @@ async function main() {
 
   await app.register(multipart, {
     limits: {
-      fileSize: 25 * 1024 * 1024,
+      fileSize: 100 * 1024 * 1024,
       files: 10,
     },
   });
@@ -62,18 +73,45 @@ async function main() {
     payload.on('end', () => done(null, {}));
   });
 
+  let boundPort = PORT;
+  app.addHook('onRequest', async (request, reply) => {
+    const hostHeader = (request.headers.host || '').toLowerCase();
+    const validHosts = new Set([
+      `127.0.0.1:${boundPort}`,
+      `localhost:${boundPort}`,
+      '127.0.0.1:5173',
+      'localhost:5173',
+    ]);
+    if (hostHeader && !validHosts.has(hostHeader)) {
+      return reply.status(403).send({ error: 'Forbidden Host header' });
+    }
+    const originHeader = request.headers.origin;
+    if (originHeader) {
+      try {
+        const u = new URL(originHeader);
+        if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') {
+          return reply.status(403).send({ error: 'Cross-origin request rejected' });
+        }
+      } catch {
+        return reply.status(403).send({ error: 'Invalid Origin header' });
+      }
+    }
+  });
+
   app.get('/api/health', async () => ({
     ok: true,
+    port: boundPort,
+    sessionProtected: Boolean(SESSION_TOKEN),
     allowedProjectsDir: resolveAllowedProjectsDir().dir,
   }));
 
-  const stopEvents = registerEventRoutes(app, db);
-  registerBoardRoutes(app, db);
-  registerAssetRoutes(app, db);
-  registerNoteRoutes(app, db);
-  registerFontRoutes(app, db);
-  registerVersionRoutes(app, db);
-  registerBackupRoutes(app, db);
+  const stopEvents = registerEventRoutes(app, dbProxy);
+  registerBoardRoutes(app, dbProxy);
+  registerAssetRoutes(app, dbProxy);
+  registerNoteRoutes(app, dbProxy);
+  registerFontRoutes(app, dbProxy);
+  registerVersionRoutes(app, dbProxy);
+  registerBackupRoutes(app, dbProxy);
 
   const webDistDir = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -98,7 +136,6 @@ async function main() {
   const shutdown = async () => {
     stopEvents();
     await app.close();
-    db.close();
     closeDb();
     process.exit(0);
   };
@@ -107,7 +144,12 @@ async function main() {
   process.on('SIGTERM', () => void shutdown());
 
   await app.listen({ port: PORT, host: HOST });
-  logger.info(`MoodMD API listening on http://${HOST}:${PORT}`);
+  const addr = app.server.address();
+  if (addr && typeof addr === 'object') {
+    boundPort = addr.port;
+  }
+  process.stdout.write(`MOODMD_READY:${JSON.stringify({ port: boundPort })}\n`);
+  logger.info(`MoodMD API listening on http://${HOST}:${boundPort}`);
 }
 
 main().catch((err) => {

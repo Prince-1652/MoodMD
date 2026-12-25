@@ -1,0 +1,36 @@
+appId: com.prince1652.moodmd
+productName: MoodMD
+asar: false
+npmRebuild: false
+
+publish:
+  provider: github
+  owner: Prince-1652
+  repo: MoodMD
+
+directories:
+  output: ../release
+
+extraResources:
+  - from: extra/mcp
+    to: mcp
+  - from: extra/references
+    to: references
+
+win:
+  target:
+    - nsis
+  icon: apps/desktop/assets/icon.ico
+  verifyUpdateCodeSignature: false
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MoodMD
+  uninstallDisplayName: MoodMD
+  include: apps/desktop/build/installer.nsh
+  artifactName: MoodMD-Setup-${version}.${ext}

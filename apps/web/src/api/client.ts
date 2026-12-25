@@ -168,4 +168,16 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ feedback_note }),
     }),
+
+  restoreBackup: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return requestJson<{ ok: boolean; boardsRestored: number; safetyBackup: string | null }>(
+      '/api/restore',
+      {
+        method: 'POST',
+        body: fd,
+      },
+    );
+  },
 };

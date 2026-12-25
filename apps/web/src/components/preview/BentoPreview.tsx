@@ -179,7 +179,7 @@ export function BentoPreview({ tokensJson }: { tokensJson: string }) {
             title={
               isDual
                 ? 'Switch between Light and Dark mode'
-                : 'Single-theme legacy version — ask Antigravity to upgrade to Light + Dark'
+                : 'Single-theme legacy version — ask your AI IDE to upgrade to Light + Dark'
             }
             className={`inline-flex h-7 items-center gap-0.5 rounded-full border border-stone-200 bg-stone-100 p-0.5 ${
               isDual ? '' : 'opacity-40'

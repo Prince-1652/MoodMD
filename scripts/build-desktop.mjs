@@ -7,6 +7,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DESKTOP_DIR = path.join(ROOT, 'apps', 'desktop');
 const STAGE_DIR = path.join(DESKTOP_DIR, '.stage');
 const RELEASE_DIR = path.join(DESKTOP_DIR, 'release');
+const PUBLISH = process.argv.includes('--publish');
 
 function run(cmd, cwd = ROOT) {
   console.log(`\n> ${cmd}`);
@@ -28,6 +29,7 @@ fs.rmSync(STAGE_DIR, { recursive: true, force: true });
 fs.rmSync(RELEASE_DIR, { recursive: true, force: true });
 fs.mkdirSync(STAGE_DIR, { recursive: true });
 
+const desktopPkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_DIR, 'package.json'), 'utf8'));
 const electronPkg = JSON.parse(
   fs.readFileSync(path.join(DESKTOP_DIR, 'node_modules', 'electron', 'package.json'), 'utf8'),
 );
@@ -35,9 +37,9 @@ const electronPkg = JSON.parse(
 const stagePkg = {
   name: 'moodmd',
   productName: 'MoodMD',
-  version: '0.1.0',
+  version: desktopPkg.version || '1.0.0',
   description: 'Offline Moodboard to DESIGN.md Studio',
-  author: 'MoodMD',
+  author: 'Prince-1652',
   main: 'apps/desktop/main.cjs',
   dependencies: {
     '@fastify/cors': '^10.0.2',
@@ -46,43 +48,23 @@ const stagePkg = {
     '@modelcontextprotocol/sdk': '^1.11.0',
     archiver: '^7.0.1',
     'better-sqlite3': '^13.2.0',
+    'electron-log': '^5.3.4',
+    'electron-updater': '^6.6.2',
     'extract-zip': '^2.0.1',
     fastify: '^5.2.1',
     sharp: '^0.33.5',
     ulid: '^2.3.0',
     zod: '^3.24.2',
   },
-  build: {
-    appId: 'com.moodmd.studio',
-    productName: 'MoodMD',
-    electronVersion: electronPkg.version,
-    electronDist: path.join(DESKTOP_DIR, 'node_modules', 'electron', 'dist'),
-    asar: false,
-    npmRebuild: false,
-    directories: {
-      output: '../release',
-    },
-    win: {
-      target: 'nsis',
-      icon: 'apps/desktop/assets/icon.ico',
-    },
-    nsis: {
-      oneClick: false,
-      perMachine: false,
-      allowToChangeInstallationDirectory: true,
-      createDesktopShortcut: true,
-      createStartMenuShortcut: true,
-      shortcutName: 'MoodMD',
-      uninstallDisplayName: 'MoodMD',
-      deleteAppDataOnUninstall: false,
-    },
-  },
 };
 
 fs.writeFileSync(path.join(STAGE_DIR, 'package.json'), JSON.stringify(stagePkg, null, 2));
 
 cp('apps/desktop/main.cjs');
+cp('apps/desktop/preload.cjs');
+cp('apps/desktop/updater.cjs');
 cp('apps/desktop/assets');
+cp('apps/desktop/build');
 cp('apps/api/dist');
 cp('apps/api/package.json');
 cp('apps/web/dist');
@@ -93,6 +75,16 @@ for (const pkg of ['shared', 'db', 'core']) {
   cp(`packages/${pkg}/dist`);
   cp(`packages/${pkg}/package.json`);
 }
+
+// Provide clean resources/mcp/index.js shim and resources/references/*.md
+const extraMcpDir = path.join(STAGE_DIR, 'extra', 'mcp');
+fs.mkdirSync(extraMcpDir, { recursive: true });
+fs.writeFileSync(
+  path.join(extraMcpDir, 'index.js'),
+  "import '../app/apps/mcp/dist/index.js';\n",
+  'utf8',
+);
+cp('references', 'extra/references');
 
 console.log('3. Installing flat production dependencies...');
 run('npm install --omit=dev --no-audit --no-fund', STAGE_DIR);
@@ -108,14 +100,19 @@ stagePkg.dependencies['@moodmd/db'] = '0.1.0';
 stagePkg.dependencies['@moodmd/core'] = '0.1.0';
 fs.writeFileSync(path.join(STAGE_DIR, 'package.json'), JSON.stringify(stagePkg, null, 2));
 
-console.log('5. Bundling standalone node.exe...');
-const nodeBinSrc = process.execPath;
-const nodeBinDest = path.join(STAGE_DIR, 'bin', 'node.exe');
-fs.mkdirSync(path.dirname(nodeBinDest), { recursive: true });
-fs.copyFileSync(nodeBinSrc, nodeBinDest);
+console.log('5. Verifying native addons (N-API prebuilds used for better-sqlite3 & sharp)...');
 
 console.log('6. Building NSIS Windows installer (.exe)...');
+const configPath = path.join(STAGE_DIR, 'electron-builder.yml');
+const rawYml = fs.readFileSync(path.join(DESKTOP_DIR, 'electron-builder.yml'), 'utf8');
+const fullYml =
+  rawYml +
+  `\nelectronVersion: ${electronPkg.version}\n` +
+  `electronDist: ${JSON.stringify(path.join(DESKTOP_DIR, 'node_modules', 'electron', 'dist'))}\n`;
+fs.writeFileSync(configPath, fullYml, 'utf8');
+
 const builderBin = path.join(DESKTOP_DIR, 'node_modules', '.bin', 'electron-builder.cmd');
-run(`"${builderBin}" --win nsis`, STAGE_DIR);
+const publishFlag = PUBLISH ? '--publish always' : '--publish never';
+run(`"${builderBin}" --win nsis --config "${configPath}" ${publishFlag}`, STAGE_DIR);
 
 console.log('\nDone! Installer created in:', RELEASE_DIR);

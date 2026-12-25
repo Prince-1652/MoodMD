@@ -262,7 +262,7 @@ export function DesignMdViewer({
       <div className="p-5">
         {!hasContent ? (
           <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50/70 px-6 py-10 text-center text-xs text-stone-500">
-            Not generated yet — ask Antigravity to derive it from this Bento preview
+            Not generated yet — ask your AI IDE to derive it from this Bento preview
           </div>
         ) : mode === 'rendered' ? (
           <SimpleMarkdown content={markdown!} />

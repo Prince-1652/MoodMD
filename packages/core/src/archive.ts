@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Writable } from 'node:stream';
 import archiver from 'archiver';
 import extractZip from 'extract-zip';
-import { backupDatabase, type DbInstance } from '@moodmd/db';
+import { backupDatabase, validateSqliteFile, type DbInstance } from '@moodmd/db';
 import { resolveAssetsDir, resolveDataDir, resolveFontsDir } from './paths.js';
 
 export async function createBackupZip(
@@ -74,10 +74,22 @@ export async function createDesignBundleZip(
   });
 }
 
+function assertSafeZipEntry(fileName: string): void {
+  const normalized = fileName.replace(/\\/g, '/');
+  if (
+    normalized.startsWith('/') ||
+    /^[a-zA-Z]:/.test(normalized) ||
+    normalized.split('/').includes('..')
+  ) {
+    throw new Error(`Unsafe zip entry rejected (zip-slip protection): ${fileName}`);
+  }
+}
+
 export async function restoreBackupZip(
   zipPath: string,
   dataDir = resolveDataDir(),
-): Promise<void> {
+  options?: { onBeforeSwap?: () => Promise<void> | void },
+): Promise<{ boardsRestored: number }> {
   const absZip = path.resolve(zipPath);
   if (!fs.existsSync(absZip)) {
     throw new Error(`Backup zip not found: ${absZip}`);
@@ -85,10 +97,21 @@ export async function restoreBackupZip(
 
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moodmd-restore-'));
   try {
-    await extractZip(absZip, { dir: stagingDir });
+    await extractZip(absZip, {
+      dir: stagingDir,
+      onEntry(entry) {
+        assertSafeZipEntry(entry.fileName);
+      },
+    });
     const stagedDb = path.join(stagingDir, 'app.db');
     if (!fs.existsSync(stagedDb)) {
       throw new Error('Invalid backup archive: missing app.db');
+    }
+
+    const { boardsRestored } = validateSqliteFile(stagedDb);
+
+    if (options?.onBeforeSwap) {
+      await options.onBeforeSwap();
     }
 
     fs.mkdirSync(dataDir, { recursive: true });
@@ -119,6 +142,8 @@ export async function restoreBackupZip(
         fs.mkdirSync(targetDir, { recursive: true });
       }
     }
+
+    return { boardsRestored };
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }

@@ -1,10 +1,68 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Archive, Image, Pencil, Plus, StickyNote, Trash2, Type, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Archive,
+  ChevronDown,
+  Download,
+  Image,
+  Pencil,
+  Plus,
+  RefreshCw,
+  StickyNote,
+  Trash2,
+  Type,
+  Upload,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { isDualPreviewTokens, type AnyPreviewTokens, type BoardSummary } from '@moodmd/shared';
 import { api } from '../api/client.js';
 import { MoodMdLogo } from '../components/MoodMdLogo.js';
 import { BoardCardArt } from '../components/BoardCardArt.js';
+
+interface UpdaterStatus {
+  state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+  version?: string;
+  releaseNotes?: string | Array<{ version?: string; note?: string | null }> | null;
+  progress?: number;
+  message?: string;
+}
+
+interface MoodMdUpdaterBridge {
+  getAppInfo: () => Promise<{ version: string; skillVersion: string; skillDrift: boolean; isPackaged: boolean }>;
+  checkForUpdates: () => Promise<UpdaterStatus>;
+  downloadUpdate: () => Promise<void>;
+  quitAndInstall: () => Promise<void>;
+  onStatus: (cb: (status: UpdaterStatus) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    moodmdUpdater?: MoodMdUpdaterBridge;
+  }
+}
+
+function formatReleaseNotes(
+  notes: UpdaterStatus['releaseNotes'],
+): string[] {
+  if (!notes) return ['Bug fixes and performance improvements.'];
+  if (typeof notes === 'string') {
+    const stripped = notes
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|li|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    return stripped
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(notes)) {
+    return notes
+      .map((item) => (item?.note ? formatReleaseNotes(item.note).join(' ') : ''))
+      .filter(Boolean);
+  }
+  return ['Bug fixes and performance improvements.'];
+}
 
 function hexToRgb(h: string): [number, number, number] {
   const clean = h.replace('#', '');
@@ -240,6 +298,88 @@ export function BoardsPage({
   const [confirmDelete, setConfirmDelete] = useState<BoardSummary | null>(null);
   const [deleteCountdown, setDeleteCountdown] = useState(5);
 
+  const [backupMenuOpen, setBackupMenuOpen] = useState(false);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const backupMenuRef = useRef<HTMLDivElement | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [appVersion, setAppVersion] = useState<string>('1.0.0');
+  const [skillDrift, setSkillDrift] = useState(false);
+  const [driftDismissed, setDriftDismissed] = useState(false);
+  const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({ state: 'idle' });
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+
+  useEffect(() => {
+    const onDocClick = (ev: MouseEvent) => {
+      if (backupMenuRef.current && !backupMenuRef.current.contains(ev.target as Node)) {
+        setBackupMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocClick);
+    return () => window.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  useEffect(() => {
+    const bridge = window.moodmdUpdater;
+    if (!bridge) return;
+    void bridge.getAppInfo().then((info) => {
+      if (info?.version) setAppVersion(info.version);
+      if (info?.skillDrift) setSkillDrift(true);
+    }).catch(() => {});
+    const off = bridge.onStatus((status) => {
+      setUpdaterStatus(status);
+      if (status.state === 'available') {
+        setWhatsNewOpen(true);
+      } else if (status.state === 'not-available') {
+        toast.success("You're up to date");
+      } else if (status.state === 'error' && status.message) {
+        toast.error(status.message);
+      }
+    });
+    return off;
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    const bridge = window.moodmdUpdater;
+    if (!bridge) {
+      toast.info('Update checks are available in the desktop app.');
+      return;
+    }
+    if (updaterStatus.state === 'downloaded') {
+      await bridge.quitAndInstall();
+      return;
+    }
+    setUpdaterStatus({ state: 'checking' });
+    try {
+      const status = await bridge.checkForUpdates();
+      setUpdaterStatus(status);
+      if (status.state === 'available') setWhatsNewOpen(true);
+      else if (status.state === 'not-available') toast.success("You're up to date");
+      else if (status.state === 'error') toast.error(status.message || "Offline — couldn't reach GitHub");
+    } catch {
+      setUpdaterStatus({ state: 'error', message: "Offline — couldn't reach GitHub" });
+      toast.error("Offline — couldn't reach GitHub");
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestoreFile) return;
+    setRestoring(true);
+    try {
+      const res = await api.restoreBackup(pendingRestoreFile);
+      setPendingRestoreFile(null);
+      await load();
+      toast.success(`Restored ${res.boardsRestored} board(s) cleanly`);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   useEffect(() => {
     if (!confirmDelete) return;
     setDeleteCountdown(5);
@@ -330,20 +470,93 @@ export function BoardsPage({
           <div className="flex items-center gap-3">
             <MoodMdLogo className="h-9 w-9 shrink-0 rounded-xl shadow-xs" />
             <div>
-              <h1 className="text-sm font-bold tracking-tight text-stone-900">MoodMD</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-bold tracking-tight text-stone-900">MoodMD</h1>
+                <span className="rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 font-mono text-[10px] font-medium text-stone-600">
+                  v{appVersion}
+                </span>
+              </div>
               <p className="text-xs text-stone-500">Offline Moodboard to DESIGN.md Studio</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <a
-              href="/api/backup"
-              download
-              className="inline-flex h-9 items-center gap-2 rounded-full border border-stone-200 bg-white px-4 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdates()}
+              disabled={updaterStatus.state === 'checking' || updaterStatus.state === 'downloading'}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3.5 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900 disabled:opacity-60"
             >
-              <Archive className="h-3.5 w-3.5" />
-              Backup Data (.zip)
-            </a>
+              {updaterStatus.state === 'downloaded' ? (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Restart to Update</span>
+                </>
+              ) : updaterStatus.state === 'downloading' ? (
+                <span>Downloading {Math.round(updaterStatus.progress ?? 0)}%...</span>
+              ) : updaterStatus.state === 'checking' ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Checking...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Check for Updates</span>
+                </>
+              )}
+            </button>
+
+            <div ref={backupMenuRef} className="relative">
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setPendingRestoreFile(file);
+                    setBackupMenuOpen(false);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setBackupMenuOpen((o) => !o)}
+                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-stone-200 bg-white px-4 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-900"
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>Backup</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              </button>
+              {backupMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-52 overflow-hidden rounded-xl border border-stone-200 bg-white p-1 shadow-lg">
+                  <a
+                    href="/api/backup"
+                    download
+                    onClick={() => setBackupMenuOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Backup Data (.zip)</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupMenuOpen(false);
+                      restoreInputRef.current?.click();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 transition hover:bg-stone-100 hover:text-stone-900"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Restore Backup (.zip)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={openCreateModal}
@@ -357,6 +570,26 @@ export function BoardsPage({
       </header>
 
       <main className="w-full px-6 py-8 lg:px-8">
+        {skillDrift && !driftDismissed && (
+          <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+            <span>
+              New rubrics available — run{' '}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
+                npx moodmd@latest setup
+              </code>{' '}
+              to update your AI IDE skills.
+            </span>
+            <button
+              type="button"
+              onClick={() => setDriftDismissed(true)}
+              className="cursor-pointer rounded p-0.5 text-amber-700 hover:bg-amber-100"
+              aria-label="Dismiss notice"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
             {error}
@@ -487,6 +720,84 @@ export function BoardsPage({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Restore Backup Confirmation */}
+      {pendingRestoreFile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-5 shadow-xl">
+            <h2 className="text-sm font-semibold text-stone-900">Restore backup?</h2>
+            <p className="mt-2 text-xs leading-relaxed text-stone-600">
+              Restoring a backup will replace your current boards and assets. A safety snapshot of your current data will be saved first.
+            </p>
+            <p className="mt-2 truncate rounded-lg bg-stone-100 px-2.5 py-1.5 font-mono text-[11px] text-stone-700">
+              {pendingRestoreFile.name}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => setPendingRestoreFile(null)}
+                className="cursor-pointer rounded-full border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => void handleConfirmRestore()}
+                className="cursor-pointer rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                {restoring ? 'Restoring...' : 'Restore Backup'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* What's New Modal */}
+      {whatsNewOpen && updaterStatus.state === 'available' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-stone-900">
+                What&apos;s New in v{updaterStatus.version || 'latest'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setWhatsNewOpen(false)}
+                className="cursor-pointer rounded-lg p-1 text-stone-400 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ul className="mt-3 max-h-60 space-y-1.5 overflow-y-auto rounded-xl border border-stone-100 bg-stone-50 p-3 text-xs leading-relaxed text-stone-700">
+              {formatReleaseNotes(updaterStatus.releaseNotes).map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setWhatsNewOpen(false)}
+                className="cursor-pointer rounded-full border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Later
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWhatsNewOpen(false);
+                  void window.moodmdUpdater?.downloadUpdate();
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download Update</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

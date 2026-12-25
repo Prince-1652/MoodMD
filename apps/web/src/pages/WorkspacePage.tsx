@@ -390,7 +390,7 @@ export function WorkspacePage({
                     No design versions synthesized yet
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-                    Add images, sticky notes, or fonts on the Mood Canvas, then ask Antigravity to synthesize board{' '}
+                    Add images, sticky notes, or fonts on the Mood Canvas, then ask your AI IDE to synthesize board{' '}
                     <code className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-stone-900">
                       {board.slug}
                     </code>{' '}

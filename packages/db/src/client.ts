@@ -1,17 +1,11 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 
 export type DbInstance = Database.Database;
 
-const DEFAULT_DATA_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '..',
-  '..',
-  '..',
-  'data',
-);
+const DEFAULT_DATA_DIR = path.join(os.homedir(), '.moodmd', 'data');
 
 export function resolveDbDataDir(): string {
   const envDir = process.env.DESIGNMD_DATA_DIR?.trim();

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   getBoardBySlug,
@@ -6,6 +9,21 @@ import {
   listBoards,
   type DbInstance,
 } from '@moodmd/db';
+
+function loadRubricMarkdown(kind: 'web' | 'mobile'): string {
+  const filename = kind === 'web' ? 'web-rubric.md' : 'mobile-rubric.md';
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, '..', '..', '..', '..', 'references', filename),
+    path.resolve(here, '..', '..', '..', 'references', filename),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return fs.readFileSync(p, 'utf8');
+    }
+  }
+  throw new Error(`Rubric file not found: ${filename}`);
+}
 
 function resolveActiveOrLatestVersion(db: DbInstance, slug: string) {
   const board = getBoardBySlug(db, slug);
@@ -142,5 +160,41 @@ export function registerMcpResources(server: McpServer, db: DbInstance): void {
         ],
       };
     },
+  );
+
+  server.resource(
+    'rubric-web',
+    'designmd://rubric/web',
+    {
+      description: 'Web UI synthesis rubric (dual-theme Light & Dark DESIGN.md specification)',
+      mimeType: 'text/markdown',
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: 'text/markdown',
+          text: loadRubricMarkdown('web'),
+        },
+      ],
+    }),
+  );
+
+  server.resource(
+    'rubric-mobile',
+    'designmd://rubric/mobile',
+    {
+      description: 'Mobile App synthesis rubric (dual-theme Light & Dark DESIGN.md specification)',
+      mimeType: 'text/markdown',
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: 'text/markdown',
+          text: loadRubricMarkdown('mobile'),
+        },
+      ],
+    }),
   );
 }

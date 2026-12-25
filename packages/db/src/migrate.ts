@@ -1,16 +1,28 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { DbInstance } from './client.js';
+
+const TARGET_VERSION = 3;
 
 export function runMigrations(db: DbInstance): number {
   const currentVersion = db.pragma('user_version', { simple: true }) as number;
+  if (currentVersion > 0 && currentVersion < TARGET_VERSION && db.name && db.name !== ':memory:') {
+    const bakPath = path.join(path.dirname(db.name), `app.db.pre-v${currentVersion}.bak`);
+    const tmpBak = `${bakPath}.tmp`;
+    if (fs.existsSync(tmpBak)) fs.unlinkSync(tmpBak);
+    const escaped = tmpBak.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+    fs.renameSync(tmpBak, bakPath);
+  }
+
   if (currentVersion < 1) {
     const schemaPath = new URL('./schema.sql', import.meta.url);
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     db.transaction(() => {
       db.exec(schemaSql);
-      db.pragma('user_version = 3');
+      db.pragma(`user_version = ${TARGET_VERSION}`);
     })();
-    return 3;
+    return TARGET_VERSION;
   }
 
   if (currentVersion < 2) {
