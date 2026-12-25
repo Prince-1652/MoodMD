@@ -114,12 +114,19 @@ function setupUpdater(getMainWindow) {
 
   ipcMain.handle('moodmd:check-for-updates', async () => {
     if (!autoUpdater) {
-      return { state: 'not-available' };
+      const status = { state: 'not-available' };
+      emit(status);
+      return status;
     }
     try {
       emit({ state: 'checking' });
       const res = await autoUpdater.checkForUpdates();
-      if (!res?.updateInfo) return { state: 'not-available' };
+      if (!res?.updateInfo) {
+        if (latestStatus.state !== 'not-available') {
+          emit({ state: 'not-available' });
+        }
+        return latestStatus;
+      }
       return latestStatus;
     } catch (err) {
       const msg = String(err?.message || '');
@@ -128,8 +135,10 @@ function setupUpdater(getMainWindow) {
         msg.includes('404') || msg.toLowerCase().includes('no published versions')
           ? { state: 'error', message: 'No releases published yet' }
           : { state: 'error', message: "Offline — couldn't reach GitHub" };
-      emit(errStatus);
-      return errStatus;
+      if (latestStatus.state !== 'error') {
+        emit(errStatus);
+      }
+      return latestStatus;
     }
   });
 

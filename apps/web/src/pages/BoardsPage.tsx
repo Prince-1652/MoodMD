@@ -18,6 +18,7 @@ import { isDualPreviewTokens, type AnyPreviewTokens, type BoardSummary } from '@
 import { api } from '../api/client.js';
 import { MoodMdLogo } from '../components/MoodMdLogo.js';
 import { BoardCardArt } from '../components/BoardCardArt.js';
+import { SimpleMarkdown } from '../components/preview/DesignMdViewer.js';
 
 interface UpdaterStatus {
   state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
@@ -41,27 +42,54 @@ declare global {
   }
 }
 
-function formatReleaseNotes(
-  notes: UpdaterStatus['releaseNotes'],
-): string[] {
-  if (!notes) return ['Bug fixes and performance improvements.'];
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function htmlToMarkdown(raw: string): string {
+  const md = raw
+    .replace(/<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.trim()}\n\`\`\`\n`)
+    .replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_, code: string) => `\n\`\`\`\n${code.trim()}\n\`\`\`\n`)
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n')
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n')
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '\n### $1\n')
+    .replace(/<h[4-6][^>]*>([\s\S]*?)<\/h[4-6]>/gi, '\n#### $1\n')
+    .replace(/<hr\s*\/?>/gi, '\n---\n')
+    .replace(/<a[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)')
+    .replace(/<(strong|b)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
+    .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
+    .replace(/<(ul|ol)[^>]*>\s*/gi, '\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>\s*/gi, (_, item: string) => `- ${item.replace(/<\/?p[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim()}\n`)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|ul|ol)>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '');
+  return decodeHtmlEntities(md)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function releaseNotesToMarkdown(notes: UpdaterStatus['releaseNotes']): string {
+  if (!notes) return 'Bug fixes and performance improvements.';
   if (typeof notes === 'string') {
-    const stripped = notes
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(p|li|h[1-6])>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-      .trim();
-    return stripped
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    return htmlToMarkdown(notes) || 'Bug fixes and performance improvements.';
   }
   if (Array.isArray(notes)) {
-    return notes
-      .map((item) => (item?.note ? formatReleaseNotes(item.note).join(' ') : ''))
+    const sections = notes
+      .map((item) => {
+        const body = item?.note ? htmlToMarkdown(item.note) : '';
+        if (!body) return '';
+        return item?.version ? `### v${item.version}\n\n${body}` : body;
+      })
       .filter(Boolean);
+    return sections.length > 0 ? sections.join('\n\n') : 'Bug fixes and performance improvements.';
   }
-  return ['Bug fixes and performance improvements.'];
+  return 'Bug fixes and performance improvements.';
 }
 
 function hexToRgb(h: string): [number, number, number] {
@@ -304,7 +332,7 @@ export function BoardsPage({
   const backupMenuRef = useRef<HTMLDivElement | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [appVersion, setAppVersion] = useState<string>('1.0.3');
+  const [appVersion, setAppVersion] = useState<string>('1.0.4');
   const [skillDrift, setSkillDrift] = useState(false);
   const [driftDismissed, setDriftDismissed] = useState(false);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({ state: 'idle' });
@@ -332,34 +360,42 @@ export function BoardsPage({
       if (status.state === 'available') {
         setWhatsNewOpen(true);
       } else if (status.state === 'not-available') {
-        toast.success("You're up to date");
+        toast.success("You're up to date", { id: 'moodmd-updater' });
       } else if (status.state === 'error' && status.message) {
-        toast.error(status.message);
+        toast.error(status.message, { id: 'moodmd-updater' });
       }
     });
     return off;
   }, []);
 
+  const updateCount =
+    Array.isArray(updaterStatus.releaseNotes) && updaterStatus.releaseNotes.length > 0
+      ? updaterStatus.releaseNotes.length
+      : updaterStatus.state === 'available'
+        ? 1
+        : 0;
+
   const handleCheckUpdates = async () => {
     const bridge = window.moodmdUpdater;
     if (!bridge) {
-      toast.info('Update checks are available in the desktop app.');
+      toast.info('Update checks are available in the desktop app.', { id: 'moodmd-updater' });
       return;
     }
     if (updaterStatus.state === 'downloaded') {
       await bridge.quitAndInstall();
       return;
     }
+    if (updaterStatus.state === 'available') {
+      setWhatsNewOpen(true);
+      return;
+    }
     setUpdaterStatus({ state: 'checking' });
     try {
       const status = await bridge.checkForUpdates();
       setUpdaterStatus(status);
-      if (status.state === 'available') setWhatsNewOpen(true);
-      else if (status.state === 'not-available') toast.success("You're up to date");
-      else if (status.state === 'error') toast.error(status.message || "Offline — couldn't reach GitHub");
     } catch {
       setUpdaterStatus({ state: 'error', message: "Offline — couldn't reach GitHub" });
-      toast.error("Offline — couldn't reach GitHub");
+      toast.error("Offline — couldn't reach GitHub", { id: 'moodmd-updater' });
     }
   };
 
@@ -498,6 +534,13 @@ export function BoardsPage({
                 <>
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                   <span>Checking...</span>
+                </>
+              ) : updaterStatus.state === 'available' ? (
+                <>
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                  <span>
+                    {updateCount} {updateCount === 1 ? 'update' : 'updates'}
+                  </span>
                 </>
               ) : (
                 <>
@@ -773,11 +816,12 @@ export function BoardsPage({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <ul className="mt-3 max-h-60 space-y-1.5 overflow-y-auto rounded-xl border border-stone-100 bg-stone-50 p-3 text-xs leading-relaxed text-stone-700">
-              {formatReleaseNotes(updaterStatus.releaseNotes).map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
+            <div className="note-scroll mt-3 max-h-64 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 py-3 pl-4 pr-2.5">
+              <SimpleMarkdown
+                content={releaseNotesToMarkdown(updaterStatus.releaseNotes)}
+                compact
+              />
+            </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"

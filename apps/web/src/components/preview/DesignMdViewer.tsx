@@ -3,13 +3,13 @@ import { Check, Code2, Copy, FileText, Globe, Smartphone } from 'lucide-react';
 import type { Platform, TargetPlatforms } from '@moodmd/shared';
 
 function renderInline(text: string): ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/g);
   return parts.map((part, idx) => {
     if (part.startsWith('`') && part.endsWith('`')) {
       return (
         <code
           key={idx}
-          className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[12px] text-stone-800"
+          className="rounded bg-stone-200/70 px-1.5 py-0.5 font-mono text-[11px] text-stone-800"
         >
           {part.slice(1, -1)}
         </code>
@@ -22,11 +22,25 @@ function renderInline(text: string): ReactNode[] {
         </strong>
       );
     }
+    const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
+    if (linkMatch) {
+      return (
+        <a
+          key={idx}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noreferrer"
+          className="underline decoration-stone-400 underline-offset-2 hover:text-stone-900"
+        >
+          {linkMatch[1]}
+        </a>
+      );
+    }
     return part;
   });
 }
 
-function SimpleMarkdown({ content }: { content: string }) {
+export function SimpleMarkdown({ content, compact = false }: { content: string; compact?: boolean }) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -45,11 +59,21 @@ function SimpleMarkdown({ content }: { content: string }) {
       blocks.push(
         <pre
           key={blocks.length}
-          className="my-3 overflow-x-auto rounded-lg bg-stone-900 p-3.5 font-mono text-xs text-stone-100"
+          className={
+            compact
+              ? 'note-scroll my-2 overflow-x-auto rounded-lg bg-stone-900 p-2.5 font-mono text-[11px] leading-relaxed text-stone-100'
+              : 'my-3 overflow-x-auto rounded-lg bg-stone-900 p-3.5 font-mono text-xs text-stone-100'
+          }
         >
           {codeLines.join('\n')}
         </pre>,
       );
+      continue;
+    }
+
+    if (/^\s*---+\s*$/.test(line)) {
+      blocks.push(<hr key={blocks.length} className={compact ? 'my-2.5 border-stone-200' : 'my-4 border-stone-200'} />);
+      i++;
       continue;
     }
 
@@ -97,7 +121,14 @@ function SimpleMarkdown({ content }: { content: string }) {
 
     if (line.startsWith('# ')) {
       blocks.push(
-        <h1 key={blocks.length} className="mt-2 mb-3 text-xl font-bold text-stone-900">
+        <h1
+          key={blocks.length}
+          className={
+            compact
+              ? 'mt-1 mb-1.5 text-sm font-bold text-stone-900'
+              : 'mt-2 mb-3 text-xl font-bold text-stone-900'
+          }
+        >
           {renderInline(line.slice(2))}
         </h1>,
       );
@@ -109,7 +140,11 @@ function SimpleMarkdown({ content }: { content: string }) {
       blocks.push(
         <h2
           key={blocks.length}
-          className="mt-5 mb-2 border-b border-stone-200 pb-1 text-base font-semibold text-stone-900"
+          className={
+            compact
+              ? 'mt-3 mb-1.5 border-b border-stone-200 pb-0.5 text-xs font-semibold text-stone-900'
+              : 'mt-5 mb-2 border-b border-stone-200 pb-1 text-base font-semibold text-stone-900'
+          }
         >
           {renderInline(line.slice(3))}
         </h2>,
@@ -118,10 +153,18 @@ function SimpleMarkdown({ content }: { content: string }) {
       continue;
     }
 
-    if (line.startsWith('### ')) {
+    if (line.startsWith('### ') || line.startsWith('#### ')) {
+      const text = line.replace(/^#{3,4}\s+/, '');
       blocks.push(
-        <h3 key={blocks.length} className="mt-4 mb-1.5 text-sm font-semibold text-stone-800">
-          {renderInline(line.slice(4))}
+        <h3
+          key={blocks.length}
+          className={
+            compact
+              ? 'mt-2.5 mb-1 text-xs font-semibold text-stone-800'
+              : 'mt-4 mb-1.5 text-sm font-semibold text-stone-800'
+          }
+        >
+          {renderInline(text)}
         </h3>,
       );
       i++;
@@ -135,11 +178,41 @@ function SimpleMarkdown({ content }: { content: string }) {
         i++;
       }
       blocks.push(
-        <ul key={blocks.length} className="my-2 list-disc space-y-1 pl-5 text-sm text-stone-700">
+        <ul
+          key={blocks.length}
+          className={
+            compact
+              ? 'my-1.5 list-disc space-y-1 pl-4 text-xs leading-relaxed text-stone-700'
+              : 'my-2 list-disc space-y-1 pl-5 text-sm text-stone-700'
+          }
+        >
           {items.map((it, idx) => (
             <li key={idx}>{renderInline(it)}</li>
           ))}
         </ul>,
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\d+\.\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ol
+          key={blocks.length}
+          className={
+            compact
+              ? 'my-1.5 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-stone-700'
+              : 'my-2 list-decimal space-y-1 pl-5 text-sm text-stone-700'
+          }
+        >
+          {items.map((it, idx) => (
+            <li key={idx}>{renderInline(it)}</li>
+          ))}
+        </ol>,
       );
       continue;
     }
@@ -150,7 +223,14 @@ function SimpleMarkdown({ content }: { content: string }) {
     }
 
     blocks.push(
-      <p key={blocks.length} className="my-2 text-sm leading-relaxed text-stone-700">
+      <p
+        key={blocks.length}
+        className={
+          compact
+            ? 'my-1.5 text-xs leading-relaxed text-stone-700'
+            : 'my-2 text-sm leading-relaxed text-stone-700'
+        }
+      >
         {renderInline(line)}
       </p>,
     );

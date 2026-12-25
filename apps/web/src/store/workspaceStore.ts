@@ -261,7 +261,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           : s.selectedVersionId ?? next.board.active_version_id ?? nextLatest?.id ?? null,
       }));
       if (hasNewVersion) {
-        toast.success(`v${nextLatest.version} ready`);
+        toast.success(`v${nextLatest.version} ready`, { id: `version-ready-${nextLatest.id}` });
       }
     } catch {
       // ignore transient SSE reload failure
